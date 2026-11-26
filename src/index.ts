@@ -9,7 +9,6 @@ import rateLimit from 'express-rate-limit';
 import * as path from 'path';
 
 import { getManifest } from './routes/manifest';
-import { randomBytes } from 'node:crypto';
 import { getBaseUrl } from './core/url';
 import { exigerAcces, accesRestreint } from './core/acces';
 import { handleStream } from './routes/stream';
@@ -18,6 +17,7 @@ import { handleCatalog } from './routes/catalog';
 import { handleMeta } from './routes/meta';
 import { handleResolve } from './routes/resolve';
 import { handleKeyTest, tester } from './routes/keytest';
+import { handleEncoder } from './routes/encodeur';
 import {
   adminEnabled,
   requireAdmin,
@@ -55,7 +55,6 @@ import {
   parseConfig,
   encodeConfig,
   chiffrementDisponible,
-  estSentinelle,
   CHAMPS_CLES,
   CHAMPS_REGLAGES,
 } from './core/config';
@@ -274,68 +273,18 @@ app.post('/api/config/comptes', express.json({ limit: '8kb' }), async (req, res)
   res.json({ comptes: etats });
 });
 
-/** Texte non vide, borne. Les champs libres arrivent tels quels du navigateur. */
-function asTexte(v: unknown): string | undefined {
-  if (typeof v !== 'string') return undefined;
-  const t = v.trim();
-  return t.length > 0 ? t : undefined;
-}
-
 // La page doit savoir si cette instance exige une cle, pour ne montrer le champ que
 // dans ce cas. On ne revele QUE l'existence de la contrainte, jamais la cle.
 app.get('/api/acces', (_req, res) => res.json({ restreint: accesRestreint() }));
 
-app.post('/api/config/encoder', express.json({ limit: '8kb' }), (req, res) => {
-  const cfg = parseConfig(null);
-  const body = (req.body ?? {}) as Record<string, unknown>;
-
-  // Reconduction des cles que le formulaire n'a pas pu reafficher. Sans ca, modifier
-  // un simple reglage effacerait toutes les cles de l'utilisateur.
-  const precedent = parseConfig(String(body._precedent || '') || null);
-  const aVider = Array.isArray(body._vider) ? (body._vider as string[]) : [];
-  for (const champ of CHAMPS_SECRETS) {
-    // Le formulaire affiche une SENTINELLE (des puces) a la place d'une cle
-    // enregistree, et il est cense ne jamais la renvoyer. On le verifie quand meme
-    // ICI : sinon une page en cache, une version ancienne ou une erreur de script
-    // suffirait a remplacer la vraie cle par des puces — l'utilisateur perdrait son
-    // acces sans rien avoir tape. La protection ne peut pas vivre que dans le
-    // navigateur.
-    if (estSentinelle(body[champ])) delete body[champ];
-    if (aVider.includes(champ)) continue;
-    if (!body[champ] && precedent[champ]) body[champ] = precedent[champ];
-  }
-
-  // On repasse par parseConfig pour VALIDER : le formulaire ne doit pas pouvoir
-  // injecter des champs arbitraires dans le blob.
-  const propre = parseConfig(
-    Buffer.from(JSON.stringify(body), 'utf-8').toString('base64url'),
-  );
-  const aChange = (k: keyof typeof propre): boolean =>
-    JSON.stringify(propre[k]) !== JSON.stringify(cfg[k]);
-
-  const compact: Record<string, unknown> = {};
-  for (const champ of CHAMPS_CLES) {
-    if (propre[champ]) compact[champ] = propre[champ];
-  }
-  // Plus de liste a tenir ici : elle est DERIVEE des valeurs par defaut (cf.
-  // CHAMPS_REGLAGES). Trois reglages avaient ete oublies a trois moments differents,
-  // chacun accepte par le formulaire puis absent du lien, sans le moindre signal.
-  // IDENTITE. L'uid est tire au sort a la premiere generation puis reconduit : c'est
-  // lui qui relie des traces a une installation. Le pseudo l'accompagne, purement
-  // lisible. On ne les regenere jamais — un uid qui change a chaque enregistrement ne
-  // relierait rien du tout.
-  const pseudo = estSentinelle(body.pseudo) ? undefined : asTexte(body.pseudo);
-  if (pseudo) compact.pseudo = pseudo.replace(/[\r\n\t]/g, ' ').slice(0, 32);
-  else if (precedent.pseudo) compact.pseudo = precedent.pseudo;
-
-  compact.uid = precedent.uid || randomBytes(4).toString('hex');
-
-  for (const champ of CHAMPS_REGLAGES) {
-    if (aChange(champ)) compact[champ] = propre[champ];
-  }
-
-  res.json({ config: encodeConfig(compact), chiffre: chiffrementDisponible() });
-});
+// Chiffrement d'une config en segment. Deux chemins, un seul traitement :
+//   - sans segment : cree une config NEUVE (uid tire au sort) ;
+//   - avec segment dans le CHEMIN : modifie une config que l'appelant DETIENT, et ne
+//     reconduit son uid que si ce segment est chiffre par cette instance.
+// Le precedent ne vient JAMAIS du corps : c'etait un oracle a forger des uid d'autrui.
+// Voir routes/encodeur.ts et son test.
+app.post('/api/config/encoder', express.json({ limit: '8kb' }), handleEncoder);
+app.post('/:config/api/config/encoder', express.json({ limit: '8kb' }), handleEncoder);
 
 app.get('/api/test-cle', handleKeyTest);
 

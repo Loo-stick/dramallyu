@@ -1028,7 +1028,9 @@ function configActuelle(){
   }
   cfg.sortBy = $('sortBy').value;
   // Le serveur reconduit les cles qu'on ne lui renvoie pas, sauf celles retirees ici.
-  if (segmentExistant) cfg._precedent = segmentExistant;
+  // L'identite (uid) et le precedent sont desormais lus dans le SEGMENT DU CHEMIN cote
+  // serveur, jamais dans le corps : c'etait un oracle a forger l'uid d'autrui. Voir l'URL
+  // du POST plus bas.
   if (clesAVider.length) cfg._vider = clesAVider;
   var max = parseInt(valeur('maxResults'), 10);
   if (!isNaN(max) && max >= 0) cfg.maxResults = max;
@@ -1155,7 +1157,10 @@ $('generer').addEventListener('click', function(){
   bouton.disabled = true;
 
   // Le chiffrement se fait cote serveur : la cle y est, et elle doit y rester.
-  fetch('/api/config/encoder', {
+  // En EDITION, on poste sur le segment existant (dans le chemin) : c'est lui qui prouve
+  // au serveur qu'on detient cette config, et qui lui fait reconduire l'uid. En creation,
+  // pas de segment : le serveur tire un uid neuf.
+  fetch(segmentExistant ? '/' + segmentExistant + '/api/config/encoder' : '/api/config/encoder', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify(configActuelle())
