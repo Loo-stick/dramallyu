@@ -290,7 +290,10 @@ async function searchWawacity(q: Query, ctx: SearchContext): Promise<Candidate[]
   // page, ce qui evite d'en telecharger quatre pour rien.
   const pertinentes = fiches.filter((u) => {
     const slug = (u.split('id=')[1] || '').replace(/^\d+-/, '').replace(/-/g, ' ');
-    if (!matchesTitle(slug, q.titles, { threshold: 0.6 })) return false;
+    // L'annee n'est appliquee qu'aux FILMS — voir `nyaa.ts` pour le compromis.
+    if (!matchesTitle(slug, q.titles, {
+      year: q.type === 'movie' ? q.year : undefined, film: q.type === 'movie', threshold: 0.6,
+    })) return false;
     if (q.type !== 'series' || q.season === undefined) return true;
     const s = slug.match(/saison\s*0*(\d{1,2})/i);
     return !s || Number(s[1]) === q.season;

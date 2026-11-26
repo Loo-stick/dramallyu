@@ -225,7 +225,12 @@ async function searchZt(q: Query, ctx: SearchContext): Promise<Candidate[]> {
       const readable = slug.replace(/^\d+-telecharger-/, '').replace(/\.html$/, '').replace(/-/g, ' ');
       return { fiche, readable };
     })
-    .filter(({ readable }) => matchesTitle(readable, q.titles, { threshold: 0.6 }));
+    // L'annee n'est appliquee qu'aux FILMS : sur une serie, une release annonce
+    // souvent l'annee de SA saison la ou TMDB porte celle de la premiere diffusion.
+    // Voir `nyaa.ts` pour le detail du compromis.
+    .filter(({ readable }) => matchesTitle(readable, q.titles, {
+      year: q.type === 'movie' ? q.year : undefined, film: q.type === 'movie', threshold: 0.6,
+    }));
 
   if (retenues.length === 0 || ctx.restant() < 2500) return [];
 

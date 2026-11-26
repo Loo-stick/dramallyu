@@ -160,7 +160,9 @@ export const digitalcoreSource: Source = {
 
         // Recherche par texte : sans ce filtre, « Signal » ramene tout ce qui contient
         // ce mot.
-        if (!matchesTitle(item.name, q.titles, { year: q.year, threshold: 0.6 })) continue;
+        // Annee films-seulement (cf. nyaa/torznab) : une serie porte souvent l'annee de SA
+        // saison, ou une annee dans son titre, la ou TMDB porte celle de la 1re diffusion.
+        if (!matchesTitle(item.name, q.titles, { year: q.type === 'movie' ? q.year : undefined, film: q.type === 'movie', threshold: 0.6 })) continue;
         if (!matchesEpisode(parseRelease(item.name), q.season, q.episode, q.episodesParSaison)) continue;
 
         retenus.push(item);

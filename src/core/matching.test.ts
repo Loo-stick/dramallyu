@@ -57,3 +57,67 @@ test('le titre original ne fait pas perdre le bon candidat', () => {
   assert.equal(seul?.title, 'Sex Plate 17');
   assert.equal(avecOriginal?.title, 'Sex Plate 17', 'ajouter le titre original ne doit jamais degrader');
 });
+
+// ─── Règles de noyau : refuser une AUTRE œuvre sans casser le bruit de release ───
+// Portées du fork DexDrama (cas mesurés le 2026-09-13). Voir matching.ts.
+
+test('un mot etranger au noyau signale une autre oeuvre et fait rejeter', () => {
+  // « Kiss Me First » est une serie britannique, pas le drama thai « Kiss Me » : tokenSetScore
+  // vaut 1.00 (il divise par le plus petit ensemble), seul « first » trahit l'imposteur.
+  assert.equal(matchesTitle('Kiss Me First S01 HDTV x264 [i_c]', ['Kiss Me'], { threshold: 0.6 }), false);
+  assert.equal(matchesTitle('Kiss Him, Not Me (2015-2018) (Digital) (Shizu)', ['Kiss Me'], { threshold: 0.6 }), false);
+});
+
+test('le correctif VoirDrama : un titre court ne happe plus ses homonymes', () => {
+  // L'oeuvre « Hope » n'existe pas sur VoirDrama ; sa recherche rendait « Hope on the Street »,
+  // « Hope Frozen »… toutes acceptees par l'ancien startsWith. « street »/« frozen » sont etrangers.
+  assert.equal(matchesTitle('Hope on the Street', ['Hope'], { threshold: 0.6 }), false);
+  assert.equal(matchesTitle('Hope Frozen', ['Hope'], { threshold: 0.6 }), false);
+});
+
+test('un film ne peut pas etre un episode de serie', () => {
+  // « ER S09E06 One Can Only Hope » : noyau « ER » (jeton trop court), « hope » faisait 1.00.
+  assert.equal(matchesTitle('ER S09E06 One Can Only Hope 1080p NF WEB-DL', ['Hope'], { film: true }), false);
+  // Sans le flag film, le garde episode ne s'applique pas (c'est une impossibilite propre au film).
+  assert.equal(matchesTitle('Squid Game S01E03 1080p', ['Squid Game']), true);
+});
+
+test('un noyau sans aucun mot connu (titre seulement dans une enveloppe) est rejete', () => {
+  // Doujinshi : « hope » n'apparait que dans « Millions Hope », nom du cercle entre crochets.
+  const nom = '(C95) [Millions Hope (龍岡巳葦)] まどかおねえちゃん (魔法少女まどかマギカ)';
+  assert.equal(matchesTitle(nom, ['Hope'], { threshold: 0.6 }), false);
+});
+
+test('GARDE ANTI-SUR-REJET : la forme Nyaa a enveloppes continue de matcher', () => {
+  // La regression a ne surtout pas introduire : [Groupe] ... .mkv est la forme dominante des
+  // trackers de fansub. Les enveloppes et l'extension doivent etre retirees AVANT la comparaison.
+  assert.equal(matchesTitle('[SubsPlease] Squid Game - 01 (1080p) [ABCD1234].mkv', ['Squid Game'], { threshold: 0.55 }), true);
+  assert.equal(matchesTitle('[Beatrice-Raws] Squid Game S01 1080p BluRay', ['Squid Game'], { threshold: 0.55 }), true);
+});
+
+test('le bruit de release et les formes alternatives ne font pas rejeter', () => {
+  // « Saison 1 », « VOSTFR », « (VF) » sont du bruit ; un mot porte par UNE forme connue est sauf.
+  assert.equal(matchesTitle('Squid Game S01 1080p BluRay', ['Squid Game']), true);
+  assert.equal(matchesTitle('Goblin Saison 1 VOSTFR', ['Goblin', 'Goblin: The Lonely and Great God'], { threshold: 0.6 }), true);
+});
+
+// ─── Corrections post-revue adverse (#2) : éviter les faux négatifs ───
+
+test('« Movie »/« Film » sont du bruit de release, pas un mot etranger', () => {
+  // « Your Name Movie » (Kimi no Na wa) : « movie » qualifie l'edition, pas l'oeuvre.
+  assert.equal(matchesTitle('Your Name Movie 2016 1080p BluRay', ['Your Name', 'Kimi no Na wa'], { film: true, year: 2016 }), true);
+});
+
+test('un titre d episode inline (forme Nyaa « - NN - Titre ») ne fait pas rejeter', () => {
+  // Régression à éviter sur notre source principale pour l'asiatique : avant, score 1.00.
+  // Le noyau doit se couper au séparateur d'épisode « - 05 », pas garder « The Deadly Game ».
+  assert.equal(matchesTitle('[Erai-raws] Alice in Borderland - 05 - The Deadly Game [1080p][HEVC].mkv', ['Alice in Borderland'], { threshold: 0.55 }), true);
+});
+
+test('garde-fou : la saison tardive d une serie dont le titre porte une annee reste recevable au niveau matching', () => {
+  // La source ne doit PAS passer year pour une serie : « Reply 1988 » (TMDB 2015) porte 1988
+  // dans son titre. Ici on prouve que SANS year c'est accepté (le correctif retire year des series).
+  assert.equal(matchesTitle('Reply 1988 Saison 1 FRENCH 1080p', ['Reply 1988']), true);
+  // Et qu'AVEC year (le bug torznab/digitalcore) c'est rejeté — ce que le correctif supprime.
+  assert.equal(matchesTitle('Reply 1988 Saison 1 FRENCH 1080p', ['Reply 1988'], { year: 2015 }), false);
+});

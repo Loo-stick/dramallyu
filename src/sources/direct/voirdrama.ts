@@ -17,7 +17,7 @@ import { cached } from '../../core/cache';
 import { makeEndpointConfig } from '../../core/endpoint-config';
 import { extractStream, detectExtractor, type ExtractorConfig } from '../../extractors';
 import { mediaflowConfig } from '../../core/mediaflow';
-import { normalizeTitle } from '../../core/matching';
+import { normalizeTitle, matchesTitle } from '../../core/matching';
 import { mesurerQualite } from '../../core/resolution';
 import { isUnknownQuality } from '../../core/prefs';
 import type { Candidate, Query, SearchContext, Source } from '../types';
@@ -96,14 +96,25 @@ interface Fiche {
   language: string;
 }
 
-async function searchSite(title: string, season: number | undefined, signal?: AbortSignal): Promise<Fiche[]> {
+/**
+ * Cherche une fiche sur le site.
+ *
+ * `title` sert a INTERROGER (la requete ne prend qu'une forme) ; `titres` sert a FILTRER
+ * (la correspondance doit connaitre toutes les formes, sinon une fiche portant le titre
+ * alternatif de l'oeuvre serait rejetee a tort).
+ */
+async function searchSite(
+  title: string,
+  titres: string[],
+  season: number | undefined,
+  signal?: AbortSignal,
+): Promise<Fiche[]> {
   const html = await getText(`${SITE_BASE()}/?s=${encodeURIComponent(title)}&post_type=wp-manga`, {
     timeoutMs: 15000,
     signal,
   });
   if (!html) return [];
 
-  const target = normalizeTitle(title);
   const found: Fiche[] = [];
   const seen = new Set<string>();
 
@@ -113,10 +124,12 @@ async function searchSite(title: string, season: number | undefined, signal?: Ab
     if (seen.has(url)) continue;
     seen.add(url);
 
-    const norm = normalizeTitle(name);
-    // Correspondance stricte ou par inclusion : les fiches ajoutent souvent un
-    // sous-titre, mais on refuse le vague.
-    if (!norm || (norm !== target && !norm.startsWith(target) && !target.startsWith(norm))) continue;
+    // ⚠️ L'ancien `startsWith` ACCEPTAIT TOUT CE QUI COMMENCE PAREIL : sur un titre court
+    // comme « Hope », le site rendait « Hope on the Street », « Hope Frozen »… toutes
+    // acceptees. On emploie desormais la regle du depot (matchesTitle), qui refuse un noyau
+    // portant un mot ETRANGER a toutes les formes connues, tout en tolerant le bruit des
+    // fiches (« Saison 1 », « (VF) »).
+    if (!normalizeTitle(name) || !matchesTitle(name, titres, { threshold: 0.6 })) continue;
     // Chaque saison est une fiche distincte : servir la saison 1 a qui demande la 2
     // est pire que ne rien servir.
     if (season !== undefined && seasonOf(url, name) !== season) continue;
@@ -309,7 +322,7 @@ async function searchVoirDrama(q: Query, ctx: SearchContext): Promise<Candidate[
       const title = q.titles[0];
       if (!title || ctx.restant() < 2000) return [];
 
-      const fiches = await searchSite(title, q.type === 'series' ? q.season : undefined, signal);
+      const fiches = await searchSite(title, q.titles, q.type === 'series' ? q.season : undefined, signal);
       const perFiche = await Promise.all(
         fiches.map(async (f) => {
           const reading = await findReadingPage(f.url, q.type === 'series' ? q.episode : undefined, signal);

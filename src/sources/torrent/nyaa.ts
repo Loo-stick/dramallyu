@@ -147,7 +147,12 @@ export const nyaaSource: Source = {
           // Le titre Nyaa porte le prefixe de la team : « [TeamFR] Squid Game - 09 ».
           // Le seuil est bas (0,55) parce que ce prefixe dilue mecaniquement le score,
           // et le controle d'episode qui suit rattrape les faux positifs.
-          if (!matchesTitle(item.title, q.titles, { threshold: 0.55 })) continue;
+          // L'annee n'est appliquee qu'aux FILMS : sur une serie, une release annonce
+          // souvent l'annee de SA saison la ou TMDB porte celle de la premiere diffusion.
+          // Sur un film, la date est celle de l'oeuvre, sans ambiguite. (Oubli corrige :
+          // « Hope (2013) » etait propose pour « Hope » 2026, une autre oeuvre homonyme.)
+          const anneeFilm = q.type === 'movie' ? q.year : undefined;
+          if (!matchesTitle(item.title, q.titles, { year: anneeFilm, film: q.type === 'movie', threshold: 0.55 })) continue;
 
           const parsed = parseRelease(item.title);
           if (!matchesEpisode(parsed, q.season, q.episode, q.episodesParSaison)) continue;

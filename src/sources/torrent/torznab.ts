@@ -197,7 +197,10 @@ function makeSource(id: string, label: string, userKey: 'c411' | 'tr4ker' | 'ygg
 
           // Un indexeur renvoie du bruit : sans ce filtre, une recherche « Signal »
           // ramene tous les torrents dont le titre contient ce mot.
-          if (!matchesTitle(item.title, q.titles, { year: q.year, threshold: 0.6 })) continue;
+          // Annee films-seulement (comme nyaa/wawacity/zonetelechargement) : une serie
+          // annonce souvent l'annee de SA saison, ou porte une annee dans son titre
+          // (« Reply 1988 »), la ou TMDB porte l'annee de premiere diffusion.
+          if (!matchesTitle(item.title, q.titles, { year: q.type === 'movie' ? q.year : undefined, film: q.type === 'movie', threshold: 0.6 })) continue;
 
           const parsed = parseRelease(item.title);
           if (!matchesEpisode(parsed, q.season, q.episode, q.episodesParSaison)) continue;
