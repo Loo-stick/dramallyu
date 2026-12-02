@@ -8,10 +8,15 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { unlinkSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { enregistrer, resumeUtilisateurs, requetesDe, traceDe, oublier, purger } from './activite';
 
 process.env.ACTIVITE_DB_PATH = `${process.env.TMPDIR || '/tmp'}/dramallyu-activite-test-${process.pid}.db`;
+// Le fichier doit EXISTER avant l'ouverture : sinon `reprendreAncienneBase` y copie
+// `config/activite.db`, et le test tourne sur de vraies traces. Invisible tant qu'elles
+// avaient moins de trente jours ; ensuite `purger` en retirait 66 au lieu de 0.
+// Un fichier vide est une base SQLite valide.
+writeFileSync(process.env.ACTIVITE_DB_PATH, '');
 
 after(() => {
   for (const suffixe of ['', '-wal', '-shm']) {
