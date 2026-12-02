@@ -203,6 +203,14 @@ test('un pack est juge au poids d UN episode, pas du dossier', () => {
   assert.equal(tailleJugee(pack.candidate, 9) / 1024 ** 3 < 3, true);
 });
 
+test('une plage partielle se divise par SES episodes, pas par ceux de la saison', () => {
+  // 50 Go pour cinq episodes font 10 Go piece. Divises par les seize de la saison, ils
+  // passaient pour 3 Go et franchissaient un plafond qui devait les arreter.
+  const plage = flux({ title: 'Show.S02E05-E09.1080p.WEB-DL.x264', sizeBytes: 50 * 1024 ** 3 });
+  assert.equal(tailleJugee(plage.candidate, 16), 10 * 1024 ** 3);
+  assert.equal(tailleJugee(plage.candidate), 10 * 1024 ** 3, 'la plage suffit, sans le compte de la saison');
+});
+
 test('un episode unitaire reste juge sur son propre poids', () => {
   const episode = flux({ title: 'Squid.Game.S01E01.1080p.WEB-DL.x264', sizeBytes: 12 * 1024 ** 3 });
   assert.equal(passeFiltres(episode, { ...NEUTRE, maxSizeGb: 10, episodesSaison: 9 }), false);

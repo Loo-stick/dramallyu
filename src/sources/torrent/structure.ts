@@ -48,6 +48,14 @@ export interface Structure {
    * correspondre. C'est ce que ce champ rend possible.
    */
   absolu: number | null;
+  /**
+   * Premier et dernier episode d'une PLAGE (« [1-11 Complete] », « E05-E09 »).
+   *
+   * Parsium rend alors la liste entiere des episodes. N'en garder que le premier
+   * faisait d'un pack de saison l'episode 1 : les autres episodes etaient rejetes, et
+   * le 1 etait juge sur le poids du dossier entier. Vecu sur la saison 2 d'Iryu.
+   */
+  plage: [number, number] | null;
   /** Saison entiere, ou serie complete. */
   isPack: boolean;
   /** Serie ENTIERE — plus large qu'un pack de saison. */
@@ -72,7 +80,11 @@ export function structureDe(nom: string): Structure | null {
     if (!p) return null;
 
     const season = Array.isArray(p.seasons) && p.seasons.length > 0 ? p.seasons[0] : null;
-    const episode = Array.isArray(p.episodes) && p.episodes.length > 0 ? p.episodes[0] : null;
+    const episodes = Array.isArray(p.episodes) ? p.episodes : [];
+    const plage: [number, number] | null =
+      episodes.length > 1 ? [Math.min(...episodes), Math.max(...episodes)] : null;
+    // Une plage n'a pas UN episode : c'est un pack, borne par `plage`.
+    const episode = episodes.length === 1 ? episodes[0] : null;
     const absolu = typeof p.absoluteEpisode === 'number' ? p.absoluteEpisode : null;
     const isCompleteSeries = p.isCompleteSeries === true;
 
@@ -80,7 +92,8 @@ export function structureDe(nom: string): Structure | null {
       season,
       episode,
       absolu,
-      isPack: p.isSeasonPack === true || isCompleteSeries,
+      plage,
+      isPack: p.isSeasonPack === true || isCompleteSeries || plage !== null,
       isCompleteSeries,
     };
   } catch {

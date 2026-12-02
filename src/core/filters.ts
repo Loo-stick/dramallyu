@@ -11,7 +11,7 @@
 // comprendre pourquoi sa liste s'est videe.
 
 import type { Candidate } from '../sources/types';
-import { releaseDetails, parseRelease } from '../sources/torrent/release';
+import { releaseDetails, parseRelease, episodesDuPack } from '../sources/torrent/release';
 import { normalizeQuality, isUnknownQuality, normalizeLanguage } from './prefs';
 
 /** Echelle des resolutions. Sert aux bornes minimale et maximale. */
@@ -263,9 +263,11 @@ export function passeFiltres(etat: EtatFlux, f: Filtres): boolean {
  */
 export function tailleJugee(c: Candidate, episodesSaison?: number): number {
   const brut = c.sizeBytes ?? 0;
-  if (!parseRelease(c.title).isPack) return brut;
-  if (!episodesSaison || episodesSaison < 2) return brut;
-  return brut / episodesSaison;
+  const parsed = parseRelease(c.title);
+  if (!parsed.isPack) return brut;
+  const episodes = episodesDuPack(parsed, episodesSaison);
+  if (!episodes || episodes < 2) return brut;
+  return brut / episodes;
 }
 
 /**

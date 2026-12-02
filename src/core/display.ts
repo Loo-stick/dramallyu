@@ -15,7 +15,7 @@
 import type { Candidate } from '../sources/types';
 
 import { normalizeLanguage, normalizeQuality, isUnknownQuality } from './prefs';
-import { releaseDetails, parseRelease } from '../sources/torrent/release';
+import { releaseDetails, parseRelease, episodesDuPack } from '../sources/torrent/release';
 
 /**
  * Une piste attachee a un flux.
@@ -282,12 +282,13 @@ export function toStremioStream(candidate: Candidate, opts: FormatOptions): Stre
   // extrait. On n'affiche PAS un nom de fichier : il n'existe pas encore a cet
   // instant, le debrideur n'ouvre le dossier qu'au moment du Play. Annoncer un nom
   // qu'on ne connait pas serait une promesse en l'air.
-  const estPack = parseRelease(candidate.title).isPack;
+  const release = parseRelease(candidate.title);
+  const estPack = release.isPack;
   const estLibelleFabrique = candidate.title.toLowerCase().startsWith(source.toLowerCase());
   if (!estLibelleFabrique) lignes.push(`${estPack ? '📦' : '🗂️'} ${candidate.title}`);
   if (estPack && opts.saison !== undefined && opts.episode !== undefined) {
     const cible = `S${String(opts.saison).padStart(2, '0')}E${String(opts.episode).padStart(2, '0')}`;
-    const part = poidsEpisode(candidate.sizeBytes, opts.episodesSaison);
+    const part = poidsEpisode(candidate.sizeBytes, episodesDuPack(release, opts.episodesSaison));
     lignes.push(`📄 ${cible} extrait du pack${part ? ` • ${part}` : ''}`);
   }
 

@@ -21,6 +21,8 @@ export interface ParsedRelease {
    * simplement impossible avant.
    */
   absolu?: number | null;
+  /** Premier et dernier episode couverts quand la release en annonce une plage. */
+  plage?: [number, number] | null;
 }
 
 import { structureDe } from './structure';
@@ -204,6 +206,14 @@ export function releaseDetails(name: string): ReleaseDetails {
   };
 }
 
+/**
+ * Combien d'episodes se partagent le poids d'un pack : ceux de la PLAGE si elle est
+ * annoncee, sinon ceux de la saison. Sert au filtre ET a l'affichage.
+ */
+export function episodesDuPack(parsed: ParsedRelease, episodesSaison?: number): number | undefined {
+  return parsed.plage ? parsed.plage[1] - parsed.plage[0] + 1 : episodesSaison;
+}
+
 export function parseRelease(name: string): ParsedRelease {
   const nous = seasonEpisodeOf(name);
   // La structure vient de `structure.ts` quand il la connait, de nos expressions
@@ -214,7 +224,8 @@ export function parseRelease(name: string): ParsedRelease {
   const lue = structureDe(name);
 
   const season = lue?.season ?? nous.season;
-  const episode = lue?.episode ?? nous.episode;
+  // Une plage n'a pas d'episode : notre repli y relirait son premier numero.
+  const episode = lue?.plage ? null : (lue?.episode ?? nous.episode);
 
   // Un numero n'est ABSOLU que si aucune saison n'est annoncee : « S02E13 » porte un
   // 13 qui appartient a sa saison, pas a la serie entiere.
@@ -229,6 +240,7 @@ export function parseRelease(name: string): ParsedRelease {
     // la lecture structuree ne signale pas toujours.
     isPack: lue?.isPack || isPackRelease(name, episode),
     absolu,
+    plage: lue?.plage ?? null,
   };
 }
 
@@ -261,6 +273,8 @@ export function matchesEpisode(
     }
     return false;
   }
+  // Une plage ne promet que ses propres episodes : « E05-E09 » ne sert pas un E10.
+  if (parsed.plage) return episode >= parsed.plage[0] && episode <= parsed.plage[1];
   // Pas d'episode annonce : recevable seulement si ca ressemble a un pack.
   return parsed.isPack || parsed.season === season;
 }

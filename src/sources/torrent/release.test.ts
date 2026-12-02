@@ -169,3 +169,23 @@ test('absoluDe additionne les saisons anterieures', () => {
   assert.equal(absoluDe(2, 3, { 1: 12, 2: 12 }), 15);
   assert.equal(absoluDe(3, 1, { 1: 12 }), null);
 });
+
+test('une PLAGE d episodes est un pack, pas son premier episode', () => {
+  // Vecu en production : « [1-11 Complete] » etait lu comme l'episode 1. Les
+  // episodes 2 a 11 etaient rejetes, et le 1 tombait au filtre de taille — 19,5 Go
+  // juges comme un seul episode. La saison 2 d'Iryu etait donc introuvable.
+  const r = parseRelease('[NOP] Iryu - Team Medical Dragon - Season 2 [1-11 Complete] [1080p]');
+  assert.equal(r.season, 2);
+  assert.equal(r.episode, null);
+  assert.equal(r.isPack, true);
+  assert.deepEqual(r.plage, [1, 11]);
+  for (const ep of [1, 5, 11]) assert.equal(matchesEpisode(r, 2, ep), true, `S02E${ep}`);
+  assert.equal(matchesEpisode(r, 1, 5), false, 'autre saison');
+});
+
+test('une plage PARTIELLE ne repond que pour ses episodes', () => {
+  const r = parseRelease('Show S02E05-E09 720p');
+  assert.equal(matchesEpisode(r, 2, 7), true);
+  assert.equal(matchesEpisode(r, 2, 10), false, 'on ne promet pas un episode absent');
+  assert.equal(matchesEpisode(r, 2, 4), false);
+});
