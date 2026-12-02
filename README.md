@@ -223,7 +223,7 @@ interfaces : chaque etat porte un symbole et un mot.
 | Nyaa | analyseur valide sur le flux RSS reel |
 | C411 / Tr4ker / Ygg | implementes (Torznab) — **non verifiables sans compte** |
 | Zone-Telechargement | verifiee en reel — recherche DLE en POST, liens proteges zoneurs |
-| Wawacity | verifiee en reel sur **wawacity.estate** (domaine suivi automatiquement) — 16 candidats VF et VOSTFR sur un episode, hebergeurs debridables uniquement |
+| Wawacity | verifiee en reel (domaine suivi automatiquement) — 16 candidats VF et VOSTFR sur un episode, hebergeurs debridables uniquement |
 
 ## Synchronisation automatique des domaines
 
@@ -232,22 +232,26 @@ generalement un **domaine parque** : il repond 200 avec de la publicite, si bien
 simple sonde de disponibilite ne detecte pas la bascule. C'est exactement ce qui rendait
 Wawacity muet.
 
-`src/core/domain-sync.ts` lit l'apercu public du canal Telegram officiel de chaque site
-(`t.me/s/<canal>`, sans compte ni cle) et y trouve l'adresse courante dans les
-metadonnees Open Graph :
+`src/core/domain-sync.ts` lit l'adresse courante la ou chaque site l'annonce, sans compte
+ni cle : la bio d'un compte Mastodon (API publique), ou l'apercu public d'un canal
+Telegram (`t.me/s/<canal>`, metadonnees Open Graph). Un site peut avoir les deux ;
+Mastodon est alors lu en premier.
 
-| Site | Canal | Metadonnee |
+| Site | Source | Ou se trouve l'adresse |
 |---|---|---|
-| Wawacity | `Wawacityofficiel` | `og:title` → « Wawacity.estate » |
-| Zone-Telechargement | `zone_telechargement_officielle` | `og:description` → « ...de https://zone-telechargement.org/ » |
+| Wawacity | Mastodon `mamot.fr/@wawacity` | bio et champs du profil |
+| Zone-Telechargement | Telegram `zone_telechargement_officielle` | `og:description` |
 
-Les canaux ont ete trouves par **auto-decouverte** : ils sont publies en lien sur les
-sites eux-memes. Verification toutes les 6 h, plus un declenchement manuel depuis
-l'admin.
+Le canal Telegram de Wawacity (`Wawacityofficiel`) ne donne plus le domaine depuis
+septembre 2026. Celui de Zone-Telechargement ne porte plus `og:description` (constate le
+2026-12-02) : son domaine n'est donc **plus suivi** pour l'instant, et se change a la main
+depuis l'admin.
 
-**Garde-fou** : un domaine annonce n'est jamais ecrit sans avoir ete teste — joignable
-ET non parque. Un canal pirate ou un message mal formule ne peut donc pas casser une
-source qui fonctionnait.
+Verification toutes les 6 h, plus un declenchement manuel depuis l'admin.
+
+**Garde-fou** : un domaine annonce n'est jamais ecrit sans avoir ete teste — joignable,
+non parque, et pas une simple page relais vers un autre site. Un canal pirate ou un
+message mal formule ne peut donc pas casser une source qui fonctionnait.
 
 ## Limites connues
 

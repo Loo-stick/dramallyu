@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { metaContent, extraireDomaine, compteMastodon, texteProfil } from './domain-sync';
+import { metaContent, extraireDomaine, compteMastodon, texteProfil, estPageDuSite } from './domain-sync';
 
 // Extraits reels des apercus publics Telegram, releves le 2026-08-13.
 const TG_WAWACITY = `<html><head>
@@ -77,4 +77,27 @@ test('extrait le domaine Wawacity depuis la bio Mastodon', () => {
 test('les champs du profil comptent aussi', () => {
   const profil = { note: '<p>Bienvenue</p>', fields: [{ name: 'Site', value: '<a href="https://wawacity.test">x</a>' }] };
   assert.equal(extraireDomaine(texteProfil(profil), 'wawacity'), 'https://wawacity.test');
+});
+
+// Page relais reelle de wawacity.cheap, relevee le 2026-12-02 depuis l'hote. Le meme
+// domaine rendait le vrai site (82 Ko) au conteneur.
+const RELAIS =
+  `<html onmouseover="window['location']='//dl-protect.link/redirect.php?url=Lw=='">\n` +
+  '<a>Nouveau site: <b>https://zone-telechargement.cheap</b></a>\n</html>';
+const REMPLISSAGE = '<a href="?p=series">Series</a>\n'.repeat(1000);
+
+test('une page relais n est pas le site, meme gonflee de scripts', () => {
+  assert.equal(estPageDuSite(RELAIS), false);
+  assert.equal(estPageDuSite(RELAIS + ' '.repeat(600)), false, 'passait l ancien seuil de 500');
+  assert.equal(estPageDuSite(RELAIS + REMPLISSAGE), false, 'la redirection la trahit, quelle que soit la taille');
+});
+
+test('une page trop courte ou parquee n est pas le site', () => {
+  assert.equal(estPageDuSite(''), false);
+  assert.equal(estPageDuSite('<html>' + 'x'.repeat(2000) + '</html>'), false);
+  assert.equal(estPageDuSite('<html>this domain is for sale' + REMPLISSAGE), false);
+});
+
+test('une vraie page d accueil est acceptee', () => {
+  assert.equal(estPageDuSite('<!doctype html><html class="no-js">' + REMPLISSAGE), true);
 });

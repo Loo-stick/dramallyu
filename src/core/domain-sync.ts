@@ -136,15 +136,30 @@ export function extraireDomaine(texte: string, fragment: string): string | null 
 }
 
 /**
- * Le domaine repond-il vraiment, ET sans etre parque ?
+ * Sous cette taille, ce n'est pas l'accueil d'un catalogue. Releve le 2026-12-02 :
+ * 82 Ko pour Wawacity, 465 Ko pour Zone-Telechargement, 637 caracteres pour une page
+ * relais — que l'ancien seuil de 500 laissait passer.
+ */
+const TAILLE_MIN_ACCUEIL = 5000;
+
+/** Est-ce l'accueil du site, et non un domaine parque ou une page relais ? */
+export function estPageDuSite(html: string): boolean {
+  if (html.length < TAILLE_MIN_ACCUEIL) return false;
+  const debut = html.slice(0, 4000);
+  // Une page relais redirige au premier mouvement de souris, depuis la balise <html>.
+  if (/<html[^>]*\sonmouseover=/i.test(debut)) return false;
+  return !/sk-park\.php|"mode":"iframe"|domain (?:is )?for sale|parking/i.test(debut);
+}
+
+/**
+ * Le domaine repond-il vraiment, ET avec le site lui-meme ?
  *
  * Les deux verifications comptent : un domaine parque repond 200 avec de la
  * publicite. Sans ce controle on remplacerait une adresse morte par une autre.
  */
 async function domaineValide(url: string): Promise<boolean> {
   const html = await getText(`${url}/`, { timeoutMs: 15000, retries: 1, maxBytes: 2 * 1024 * 1024 });
-  if (!html || html.length < 500) return false;
-  return !/sk-park\.php|"mode":"iframe"|domain (?:is )?for sale|parking/i.test(html.slice(0, 4000));
+  return html ? estPageDuSite(html) : false;
 }
 
 /** « mamot.fr/@wawacity » -> instance et identifiant, ou null si ce n'en est pas un. */
