@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { metaContent, extraireDomaine } from './domain-sync';
+import { metaContent, extraireDomaine, compteMastodon, texteProfil } from './domain-sync';
 
 // Extraits reels des apercus publics Telegram, releves le 2026-08-13.
 const TG_WAWACITY = `<html><head>
@@ -52,4 +52,29 @@ test('le www et la ponctuation finale sont retires', () => {
 test('un texte sans domaine rend null', () => {
   assert.equal(extraireDomaine('aucune adresse ici', 'wawacity'), null);
   assert.equal(extraireDomaine('', 'wawacity'), null);
+});
+
+// Bio reelle du compte https://mamot.fr/@wawacity, relevee le 2026-10-14. Mastodon
+// coupe l'affichage du lien en trois <span> : seul le href porte l'adresse d'un bloc.
+const MASTODON_WAWACITY = {
+  note:
+    '<p>Url officielle : <a href="https://www.wawacity.fitness" target="_blank" rel="nofollow noopener" ' +
+    'translate="no"><span class="invisible">https://www.</span><span class="">wawacity.fitness</span>' +
+    '<span class="invisible"></span></a></p>',
+  fields: [] as { name: string; value: string }[],
+};
+
+test('compte Mastodon : instance et identifiant', () => {
+  assert.deepEqual(compteMastodon('mamot.fr/@wawacity'), { instance: 'mamot.fr', acct: 'wawacity' });
+  assert.deepEqual(compteMastodon('https://mamot.fr/@wawacity/'), { instance: 'mamot.fr', acct: 'wawacity' });
+  assert.equal(compteMastodon('wawacity'), null);
+});
+
+test('extrait le domaine Wawacity depuis la bio Mastodon', () => {
+  assert.equal(extraireDomaine(texteProfil(MASTODON_WAWACITY), 'wawacity'), 'https://wawacity.fitness');
+});
+
+test('les champs du profil comptent aussi', () => {
+  const profil = { note: '<p>Bienvenue</p>', fields: [{ name: 'Site', value: '<a href="https://wawacity.test">x</a>' }] };
+  assert.equal(extraireDomaine(texteProfil(profil), 'wawacity'), 'https://wawacity.test');
 });

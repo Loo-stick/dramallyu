@@ -17,23 +17,33 @@
 // version compacte. Les canaux ont ete trouves par AUTO-DECOUVERTE : ils sont
 // publies en lien sur les sites eux-memes, pas saisis a la main.
 //
+// SECONDE SOURCE : MASTODON. Le 2026-09-19, l'apercu Telegram de Wawacity a cesse de
+// porter le domaine — la synchro a tourne trois semaines sans rien trouver, pendant que
+// le site changeait deux fois d'adresse : le canal est mort. Le compte
+// https://mamot.fr/@wawacity annonce chaque changement et affiche l'adresse courante
+// dans sa bio, lisible par l'API publique sans compte. Un site peut donc etre suivi
+// par Telegram, par Mastodon, ou les deux — Mastodon est alors lu en premier.
+//
 // GARDE-FOU CENTRAL : on n'ecrit JAMAIS un domaine sans l'avoir teste. Un canal
 // piratage, un message mal formule ou une regex trop gourmande casserait sinon une
 // source qui fonctionnait tres bien.
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { getText } from './http';
+import { getJson, getText } from './http';
 import { makeEndpointConfig } from './endpoint-config';
 
 export type Strategie = 'og:title' | 'og:description';
 
 export interface SiteSuivi {
   /** Canal Telegram, sans le @. */
-  canal: string;
+  canal?: string;
   /** Fragment attendu dans le nom d'hote — evite de retenir un domaine tiers. */
   fragment: string;
-  strategie: Strategie;
+  /** Ou lire le domaine dans l'apercu Telegram. Requis avec `canal`. */
+  strategie?: Strategie;
+  /** Compte Mastodon, « instance/@compte » : le domaine est lu dans sa bio. */
+  mastodon?: string;
   /** Fichier de config a mettre a jour (cle `base`). */
   fichier: string;
 }
@@ -49,9 +59,9 @@ const DEFAUTS: ConfigSync = {
   intervalleMinutes: 360,
   sites: {
     wawacity: {
-      canal: 'Wawacityofficiel',
+      // Le canal Telegram `Wawacityofficiel` est mort depuis septembre 2026.
       fragment: 'wawacity',
-      strategie: 'og:title',
+      mastodon: 'mamot.fr/@wawacity',
       fichier: 'wawacity-endpoints.json',
     },
     zonetelechargement: {
@@ -137,6 +147,56 @@ async function domaineValide(url: string): Promise<boolean> {
   return !/sk-park\.php|"mode":"iframe"|domain (?:is )?for sale|parking/i.test(html.slice(0, 4000));
 }
 
+/** « mamot.fr/@wawacity » -> instance et identifiant, ou null si ce n'en est pas un. */
+export function compteMastodon(compte: string): { instance: string; acct: string } | null {
+  const m = compte.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').match(/^([a-z0-9.-]+)\/@([a-z0-9_]+)$/i);
+  return m ? { instance: m[1].toLowerCase(), acct: m[2] } : null;
+}
+
+interface ProfilMastodon {
+  note?: string;
+  fields?: { name?: string; value?: string }[];
+}
+
+/**
+ * Le texte ou chercher le domaine : bio et champs du profil, HTML compris.
+ *
+ * On garde le HTML expres. Mastodon coupe l'affichage d'un lien en plusieurs <span>
+ * (« https://www. » invisible, puis « wawacity.fitness ») : retirer les balises
+ * separerait l'adresse en deux, alors que le href la porte d'un seul tenant.
+ */
+export function texteProfil(profil: ProfilMastodon): string {
+  const champs = (profil.fields || []).map((f) => f.value || '');
+  return [profil.note || '', ...champs].join(' ');
+}
+
+async function domaineMastodon(compte: string, fragment: string): Promise<string | null> {
+  const c = compteMastodon(compte);
+  if (!c) return null;
+  const profil = await getJson<ProfilMastodon>(
+    `https://${c.instance}/api/v1/accounts/lookup?acct=${encodeURIComponent(c.acct)}`,
+    { timeoutMs: 15000, retries: 1 },
+  );
+  return profil ? extraireDomaine(texteProfil(profil), fragment) : null;
+}
+
+/** Domaine annonce sur Telegram, avec le motif de l'echec quand il n'y en a pas. */
+async function domaineTelegram(site: SiteSuivi): Promise<{ trouve: string | null; motif: string }> {
+  if (!site.canal || !site.strategie) return { trouve: null, motif: 'aucun canal Telegram' };
+  const html = await getText(`https://t.me/s/${site.canal}`, {
+    timeoutMs: 20000,
+    retries: 1,
+    maxBytes: 2 * 1024 * 1024,
+  });
+  if (!html) return { trouve: null, motif: 'canal Telegram injoignable' };
+
+  const contenu = metaContent(html, site.strategie);
+  if (!contenu) return { trouve: null, motif: `metadonnee ${site.strategie} absente` };
+
+  const trouve = extraireDomaine(contenu, site.fragment);
+  return { trouve, motif: trouve ? '' : `aucun domaine « ${site.fragment} » dans ${site.strategie}` };
+}
+
 function lireBaseActuelle(fichier: string): string | null {
   try {
     const p = path.join(configDir(), fichier);
@@ -175,18 +235,13 @@ export async function synchroniserSite(nom: string, site: SiteSuivi): Promise<Re
   const ancien = lireBaseActuelle(site.fichier);
   const base: ResultatSite = { site: nom, ancien, trouve: null, applique: false, motif: '' };
 
-  const html = await getText(`https://t.me/s/${site.canal}`, {
-    timeoutMs: 20000,
-    retries: 1,
-    maxBytes: 2 * 1024 * 1024,
-  });
-  if (!html) return { ...base, motif: 'canal Telegram injoignable' };
-
-  const contenu = metaContent(html, site.strategie);
-  if (!contenu) return { ...base, motif: `metadonnee ${site.strategie} absente` };
-
-  const trouve = extraireDomaine(contenu, site.fragment);
-  if (!trouve) return { ...base, motif: `aucun domaine « ${site.fragment} » dans ${site.strategie}` };
+  let trouve = site.mastodon ? await domaineMastodon(site.mastodon, site.fragment) : null;
+  if (!trouve && site.canal) {
+    const telegram = await domaineTelegram(site);
+    if (!telegram.trouve) return { ...base, motif: telegram.motif };
+    trouve = telegram.trouve;
+  }
+  if (!trouve) return { ...base, motif: `aucun domaine « ${site.fragment} » sur ${site.mastodon}` };
 
   const normaliser = (u: string): string => u.replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/, '');
   if (ancien && normaliser(ancien) === normaliser(trouve)) {
