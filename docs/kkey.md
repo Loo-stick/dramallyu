@@ -90,7 +90,9 @@ onload = ext !== 'srt'
 
 - `.srt` → texte clair.
 - `.txt` / `.txt1` / autre → **chiffre**, dechiffre cue par cue par `b1`/`b2`/`b3`,
-  qui vivent dans `scripts.<hash>.js` (obfusque, s'appuie sur `CryptoJS`).
+  qui vivent dans `scripts.js` et `scripts.<hash>.js` (obfusques). Ce sont trois AES-128-CBC
+  a cle fixe, reimplementes dans `subdecrypt.ts` : `a2` et `a3` exigent un
+  `window.location` que le bac a sable n'avait pas.
 
 ## Auto-reparation
 

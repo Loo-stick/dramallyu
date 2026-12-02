@@ -256,10 +256,10 @@ message mal formule ne peut donc pas casser une source qui fonctionnait.
 ## Limites connues
 
 **Pistes de sous-titres chiffrees (KissKH).** Certaines pistes ont leurs repliques
-chiffrees (`.txt`, `.txt1`, `.txt2`). On tente le dechiffrement avec les fonctions du site
-et CryptoJS, meme parti pris que pour le `kkey`. Sur la seule piste reelle essayee (un
-`.txt2`, le 2026-12-02), il **echoue**. Une piste restee illisible est donc retiree du
-menu, ce qui laisse OpenSubtitles fournir la langue a sa place.
+chiffrees (`.txt`, `.txt1`, `.txt2`), en AES a cle fixe relevee dans les scripts du site.
+Le `.txt2` est verifie sur une piste reelle (1271 repliques sur 1271, le 2026-12-02) ;
+`.txt` et `.txt1` ne l'ont pas ete, faute de piste. Si les cles changent, la piste devenue
+illisible est retiree du menu, et OpenSubtitles fournit la langue s'il l'a.
 
 **Indexeurs Torznab.** C411 et Tr4ker sont implementes mais non verifiables sans un
 compte sur chacun. La page /configure sait en revanche dire si une cle est acceptee :

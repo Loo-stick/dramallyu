@@ -103,3 +103,19 @@ test('une verification qui traine ou echoue ne retire rien et ne bloque pas', as
   assert.deepEqual(r.map((t) => t.url), ['lente', 'casse']);
   assert.ok(Date.now() - debut < 1000);
 });
+
+test('des repliques separees autrement que par une ligne vide restent lisibles', () => {
+  const blocs = Array.from({ length: 200 }, (_, i) => `${i + 1}\n${cue(1, `Replique numero ${i}.`)}`);
+  assert.equal(estLisible(`WEBVTT\n\n${blocs.join('\n \n')}\n`), true, 'ligne contenant une espace');
+  assert.equal(estLisible(`WEBVTT\n\n${blocs.join('\n')}\n`), true, 'aucune ligne vide');
+});
+
+test('une enveloppe JSON non defaite tient sur une ligne : refusee', () => {
+  const ligne = Array.from({ length: 200 }, (_, i) => `${i}\\r\\n${cue(1, 'Bonjour.').replace('\n', '\\r\\n')}`).join('\\r\\n');
+  assert.equal(estLisible(`WEBVTT\n\n"${ligne}"\n`), false);
+});
+
+test('une replique chiffree sur deux lignes est reconnue comme opaque', () => {
+  const l = 'qvnD2qOF4Jo7gRCX21u+kg==';
+  assert.equal(estLisible(vtt(cue(1, `${l}\n${l}`), cue(2, l))), false);
+});

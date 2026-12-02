@@ -11,129 +11,42 @@
 // fichier. La structure (horodatages, numerotation) reste lisible ; seules les
 // repliques sont brouillees.
 //
-// Et `cryptoService` delegue a trois globaux : b1 = a1(texte, e), b2 = a2(...),
-// b3 = a3(...) — ou `e` est le module webpack 7206, qui n'est autre que **CryptoJS**
-// (il agrege core, aes, enc-base64, md5...). On fournit donc le paquet npm crypto-js
-// comme second argument, et on execute leurs fonctions plutot que de deviner leur
-// algorithme.
+// b1, b2 et b3 appellent a1, a2 et a3 : trois AES-128-CBC a cle et IV FIXES.
 //
-// Meme parti pris que pour le kkey : on emprunte leur code au lieu de le reimplementer.
+// ON N'EXECUTE PLUS LEUR CODE. La version precedente le faisait tourner dans `node:vm`, et
+// n'a jamais rien dechiffre avec a2 et a3 : ces deux fonctions lisent d'abord
+// `window.location.href`, absent de notre bac a sable. Les cles ont ete relevees en LISANT
+// `scripts.js` et `scripts.<hash>.js` le 2026-12-02, ce qui evite aussi d'executer du code
+// distant sur le serveur et de dependre de son telechargement.
 //
-// ETAT DE VERIFICATION — a lire avant de faire confiance a ce fichier : sur douze
-// dramas coreens recents sondes le 2026-08-12, TOUTES les pistes etaient en `.srt`,
-// donc en clair. Ce chemin n'a donc PAS pu etre valide sur un cas reel. Il est ecrit
-// defensivement : il ne se declenche que sur une extension non-`srt`, et si le
-// resultat ne ressemble pas a du texte lisible, on renonce et on ne sert rien plutot
-// que d'afficher du charabia par-dessus la video.
+// ETAT DE VERIFICATION : `.txt2` verifie sur une piste reelle, 1271 repliques sur 1271.
+// `.txt` et `.txt1` viennent de la meme lecture mais n'ont PAS ete essayes sur une vraie
+// piste. Si KissKH change ses cles, le resultat est refuse et la piste ecartee.
 
-import * as vm from 'node:vm';
-import * as CryptoJS from 'crypto-js';
-import { getText } from '../../../core/http';
-import { constants } from './kkey';
+import { createDecipheriv } from 'node:crypto';
 
-type DecryptFn = (texte: string, crypto: unknown) => string;
-
-interface Decrypteurs {
-  a1?: DecryptFn;
-  a2?: DecryptFn;
-  a3?: DecryptFn;
+interface Cle {
+  cle: string;
+  iv: string;
 }
 
-const TTL_MS = 12 * 60 * 60 * 1000;
-let cache: Decrypteurs | null = null;
-let cachedAt = 0;
-let chargement: Promise<Decrypteurs> | null = null;
+const CLE_TXT: Cle = { cle: '8056483646328763', iv: '6852612370185273' };
+const CLE_TXT1: Cle = { cle: 'AmSmZVcH93UQUezi', iv: 'ReBKWW8cqdjPEnF6' };
+/** Le site range ici toute autre extension. */
+const CLE_AUTRE: Cle = { cle: 'sWODXX04QRTkHdlZ', iv: '8pwhapJeC4hrS9hO' };
 
-/** Les `src=` de la page d'accueil, par balayage litteral (jamais de regex ici). */
-function scriptSources(html: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  while ((i = html.indexOf('src=', i)) !== -1) {
-    const quote = html[i + 4];
-    if (quote !== '"' && quote !== "'") {
-      i += 4;
-      continue;
-    }
-    const end = html.indexOf(quote, i + 5);
-    if (end === -1) break;
-    out.push(html.slice(i + 5, end));
-    i = end + 1;
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true });
+
+/** Une replique en clair, ou null : mauvaise cle, texte non chiffre, octets invalides. */
+function dechiffrerReplique(texte: string, { cle, iv }: Cle): string | null {
+  try {
+    const d = createDecipheriv('aes-128-cbc', Buffer.from(cle), Buffer.from(iv));
+    const clair = UTF8_STRICT.decode(Buffer.concat([d.update(texte, 'base64'), d.final()]));
+    // `semblePlausible` refuse moins de deux caracteres ; « ? » est pourtant une replique.
+    return clair.length === 1 || semblePlausible(clair) ? clair : null;
+  } catch {
+    return null;
   }
-  return out;
-}
-
-function absolute(base: string, src: string): string {
-  if (src.startsWith('http://') || src.startsWith('https://')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return `${base}/${src.replace(/^\.?\//, '')}`;
-}
-
-/**
- * Charge les trois fonctions.
- *
- * Elles sont reparties sur DEUX fichiers — `a1` dans `scripts.js?v=2`, `a2` et `a3`
- * dans `scripts.<hash>.js` — d'ou le balayage de tous les scripts « legers » plutot
- * qu'un chemin en dur.
- */
-async function charger(): Promise<Decrypteurs> {
-  const base = constants().base;
-  const html = await getText(`${base}/`, { timeoutMs: 20000 });
-  if (!html) return {};
-
-  const scripts = scriptSources(html)
-    .filter((s) => s.includes('scripts') && (s.endsWith('.js') || s.includes('.js?')))
-    .map((s) => absolute(base, s));
-
-  const trouve: Decrypteurs = {};
-  for (const url of [...new Set(scripts)]) {
-    const src = await getText(url, { timeoutMs: 20000, maxBytes: 512 * 1024 });
-    if (!src) continue;
-
-    const sandbox: Record<string, unknown> = {
-      CryptoJS,
-      console: { log: () => {}, error: () => {}, warn: () => {} },
-      window: {},
-      document: {},
-    };
-    const context = vm.createContext(sandbox);
-    try {
-      vm.runInContext(src, context, { timeout: 5000 });
-    } catch {
-      // Un script qui echoue au chargement peut avoir defini ce qu'on cherche avant.
-    }
-
-    for (const nom of ['a1', 'a2', 'a3'] as const) {
-      const valeur = sandbox[nom];
-      if (typeof valeur === 'function' && valeur.length === 2 && !trouve[nom]) {
-        trouve[nom] = valeur as DecryptFn;
-      }
-    }
-    if (trouve.a1 && trouve.a2 && trouve.a3) break;
-  }
-
-  const noms = Object.keys(trouve);
-  console.log(
-    noms.length > 0
-      ? `[KissKH] dechiffreurs de sous-titres charges : ${noms.join(', ')}`
-      : '[KissKH] aucun dechiffreur de sous-titres trouve',
-  );
-  return trouve;
-}
-
-async function decrypteurs(): Promise<Decrypteurs> {
-  if (cache && Date.now() - cachedAt < TTL_MS) return cache;
-  if (chargement) return chargement;
-
-  chargement = charger()
-    .then((d) => {
-      cache = d;
-      cachedAt = Date.now();
-      return d;
-    })
-    .finally(() => {
-      chargement = null;
-    });
-  return chargement;
 }
 
 /** Extension utile d'une URL de sous-titre : `.../fichier.txt1?x=1` -> `txt1`. */
@@ -208,11 +121,9 @@ export function semblePlausible(texte: string): boolean {
  * On ne touche QUE les lignes de texte : la ligne `WEBVTT`, les horodatages
  * (`--> `) et les lignes vides restent telles quelles.
  */
-export async function dechiffrerVtt(vtt: string, urlSource: string): Promise<string | null> {
+export function dechiffrerVtt(vtt: string, urlSource: string): string | null {
   const ext = extensionDe(urlSource);
-  const fns = await decrypteurs();
-  const fn = ext === 'txt' ? fns.a1 : ext === 'txt1' ? fns.a2 : fns.a3;
-  if (!fn) return null;
+  const cle = ext === 'txt' ? CLE_TXT : ext === 'txt1' ? CLE_TXT1 : CLE_AUTRE;
 
   const lignes = vtt.split('\n');
   const sortie: string[] = [];
@@ -233,19 +144,10 @@ export async function dechiffrerVtt(vtt: string, urlSource: string): Promise<str
       continue;
     }
 
-    try {
-      const clair = fn(brute, CryptoJS);
-      if (typeof clair === 'string' && semblePlausible(clair)) {
-        sortie.push(clair);
-        dechiffrees++;
-      } else {
-        echecs++;
-        sortie.push(ligne);
-      }
-    } catch {
-      echecs++;
-      sortie.push(ligne);
-    }
+    const clair = dechiffrerReplique(brute, cle);
+    if (clair === null) echecs++;
+    else dechiffrees++;
+    sortie.push(clair ?? ligne);
   }
 
   // Si l'essentiel a echoue, c'est que ce n'etait pas la bonne fonction (ou pas du

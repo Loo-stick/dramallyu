@@ -18,16 +18,30 @@
 // LA LEÇON, et c'est elle qu'on encode ici : une ligne de catalogue n'est pas une preuve.
 // Tant qu'on n'a pas REGARDE le contenu, on ne sait pas si une piste existe.
 
-/** Bloc de texte d'une replique, en-tetes temporels et metadonnees ecartes. */
+/**
+ * Texte des repliques, horodatages et numerotation ecartes.
+ *
+ * On coupe sur les lignes `-->` et non sur les lignes vides : certains SRT separent leurs
+ * repliques par une ligne contenant une espace, ou par rien du tout.
+ */
 function repliques(vtt: string): string[] {
   const out: string[] = [];
-  for (const bloc of vtt.replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
-    const lignes = bloc.split('\n').filter((l) => l.trim() !== '');
-    const i = lignes.findIndex((l) => l.includes('-->'));
-    if (i === -1) continue;
-    const texte = lignes.slice(i + 1).join('\n').trim();
+  let courante: string[] | null = null;
+  const clore = (): void => {
+    const texte = courante?.join('\n').trim();
     if (texte) out.push(texte);
+  };
+  for (const ligne of vtt.replace(/\r\n?/g, '\n').split('\n')) {
+    if (ligne.includes('-->')) {
+      // Le numero de la replique suivante s'est glisse en fin de celle-ci.
+      if (courante && /^\d+$/.test(courante[courante.length - 1] ?? '')) courante.pop();
+      clore();
+      courante = [];
+    } else if (courante && ligne.trim() !== '') {
+      courante.push(ligne.trim());
+    }
   }
+  clore();
   return out;
 }
 
@@ -71,7 +85,7 @@ export function estLisible(vtt: string | null | undefined): boolean {
   // Les DEUX TIERS, donc : une piste dont un tiers des repliques reste lisible garde assez
   // de texte pour suivre un episode, et aucun fichier reellement chiffre n'approche ce
   // ratio — les cas reels mesures sont a 100 % ou a 0 %.
-  const opaques = rs.filter((t) => JETON_OPAQUE.test(t)).length;
+  const opaques = rs.filter((t) => t.split('\n').every((l) => JETON_OPAQUE.test(l))).length;
   return opaques * 3 < rs.length * 2;
 }
 

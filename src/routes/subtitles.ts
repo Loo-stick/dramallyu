@@ -240,6 +240,12 @@ const enPreparation = new Map<string, Promise<Obtenu>>();
  */
 type Obtenu = { vtt: string } | { echec: 'reseau' | 'contenu' };
 
+/**
+ * Cle de cache d'une piste prete. `vtt2` et non `vtt` : les pistes memorisees avant le
+ * controle de lisibilite peuvent etre chiffrees, et ce cache survit au redemarrage.
+ */
+const cleDePiste = (url: string): string => `vtt2:${url}`;
+
 async function preparerVtt(url: string): Promise<string | null> {
   const r = await obtenir(url);
   return 'vtt' in r ? r.vtt : null;
@@ -252,7 +258,7 @@ async function verdictPiste(url: string): Promise<Verdict> {
 }
 
 async function obtenir(url: string): Promise<Obtenu> {
-  const cleVtt = `vtt:${url}`;
+  const cleVtt = cleDePiste(url);
   const memorise = get<string>(cleVtt);
   if (memorise) return { vtt: memorise };
 
@@ -294,9 +300,9 @@ async function telechargerVtt(url: string, cleVtt: string): Promise<Obtenu> {
   // pas de sous-titres du tout.
   let corps = vtt;
   if (estChiffre(url)) {
-    const clair = await dechiffrerVtt(vtt, url);
-    if (!clair) return { echec: 'contenu' };
-    corps = clair;
+    // Rien de dechiffrable : peut-etre du texte en clair sous une extension inconnue.
+    // `estLisible`, juste dessous, refuse ce qui est reste chiffre.
+    corps = dechiffrerVtt(vtt, url) ?? vtt;
   }
   if (!estLisible(corps)) return { echec: 'contenu' };
 
@@ -397,7 +403,7 @@ export async function handleServeSub(req: Request, res: Response): Promise<void>
   // « on est alle la chercher pendant que le lecteur attendait ».
   // `get` rend `null` sur absence, jamais `undefined` : compare a `null`, sinon
   // l'indicateur est vrai en permanence et annonce un prechauffage qui n'a pas eu lieu.
-  const dejaPrete = get<string>(`vtt:${url}`) !== null;
+  const dejaPrete = get<string>(cleDePiste(url)) !== null;
   const ou = hote(url);
 
   const corps = await preparerVtt(url);
