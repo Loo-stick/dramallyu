@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as zlib from 'node:zlib';
-import { toVtt, srtToVtt, assToVtt, detectFormat, decodeText, maybeGunzip } from './convert';
+import { toVtt, srtToVtt, assToVtt, detectFormat, decodeText, maybeGunzip, deballerEnveloppeJson } from './convert';
 
 const SRT = `1
 00:00:01,000 --> 00:00:03,500
@@ -80,4 +80,28 @@ test('decodeText retombe sur latin1 quand l UTF-8 casse', () => {
   // "Précédemment" en latin1 : invalide en UTF-8.
   const latin1 = Buffer.from('Pr\xe9c\xe9demment dans la s\xe9rie', 'latin1');
   assert.ok(decodeText(latin1).includes('Précédemment'));
+});
+
+
+test('l enveloppe JSON de KissKH est defaite avant toute conversion', () => {
+  // FORME REELLE de `….fr.txt2` : une CHAINE JSON contenant un SRT, `\r\n` compris. Lue
+  // telle quelle, c est un fichier de 137 Ko tenant sur trois lignes — `detectFormat` y
+  // voyait bien du SRT (les horodatages sont en clair), et le televiseur recevait UNE
+  // replique geante, donc rien a afficher.
+  const enveloppe = JSON.stringify('1\r\n00:01:03,863 --> 00:01:05,995\r\nBonjour.\r\n');
+  assert.ok(enveloppe.startsWith('"'));
+  const vtt = toVtt(Buffer.from(enveloppe, 'utf-8'));
+  assert.ok(vtt);
+  assert.ok(vtt.includes('00:01:03.863 --> 00:01:05.995'));
+  assert.ok(vtt.includes('Bonjour.'));
+  // Le fichier a de VRAIS sauts de ligne : c est tout l objet de la correction.
+  assert.ok(vtt.split('\n').length > 3);
+});
+
+test('un sous-titre ordinaire n est jamais confondu avec une enveloppe', () => {
+  assert.equal(deballerEnveloppeJson('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSalut'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSalut');
+  // Un fichier qui commence par un guillemet mais n est pas du JSON reste intact.
+  assert.equal(deballerEnveloppeJson('"Ceci n est pas du JSON'), '"Ceci n est pas du JSON');
+  // Un JSON qui n est pas une CHAINE non plus.
+  assert.equal(deballerEnveloppeJson('{"a":1}'), '{"a":1}');
 });

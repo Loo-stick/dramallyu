@@ -139,33 +139,49 @@ async function decrypteurs(): Promise<Decrypteurs> {
 /** Extension utile d'une URL de sous-titre : `.../fichier.txt1?x=1` -> `txt1`. */
 export function extensionDe(url: string): string {
   const sansQuery = url.split(/[?#]/)[0];
-  const point = sansQuery.lastIndexOf('.');
-  return point === -1 ? '' : sansQuery.slice(point + 1).toLowerCase();
+  // ON NE REGARDE QUE LE DERNIER SEGMENT DU CHEMIN. Chercher le dernier point dans l'URL
+  // ENTIERE remontait dans le NOM D'HOTE des qu'un chemin n'avait pas d'extension :
+  // `https://sub.cdnvideo11.shop/y/piste` rendait « shop/y/piste ». C'etait sans
+  // consequence tant qu'on enumerait les extensions chiffrees — une chaine pareille n'y
+  // figurait jamais. Des l'instant ou l'on enumere celles EN CLAIR, la meme URL devient
+  // « chiffree », et une piste parfaitement lisible cesse d'etre servie.
+  const dernier = sansQuery.slice(sansQuery.lastIndexOf('/') + 1);
+  const point = dernier.lastIndexOf('.');
+  return point === -1 ? '' : dernier.slice(point + 1).toLowerCase();
 }
 
 /**
  * Une piste demande-t-elle un dechiffrement ?
  *
- * Deux conditions, et les deux comptent :
+ * L'ORDRE DES DEUX CONDITIONS A ETE INVERSE, et c'est une correction, pas un gout.
  *
- *   1. L'extension est explicitement l'une des DEUX formes chiffrees connues.
- *      Raisonner par exclusion (« tout ce qui n'est pas .srt ») etait une erreur :
- *      OpenSubtitles sert des `.gz`, du SRT simplement compresse que `toVtt` sait
- *      deja decompresser — on refusait donc de servir des sous-titres parfaitement
- *      valides.
- *   2. L'URL vient bien de KissKH. Cet addon agrege plusieurs sources ; le
- *      chiffrement, lui, est une particularite de KissKH seul.
+ *   1. L'URL vient de KissKH. Cet addon agrege plusieurs sources ; le chiffrement est une
+ *      particularite de KissKH seul. C'est CETTE condition qui protege les `.gz`
+ *      d'OpenSubtitles — du SRT simplement compresse, que `toVtt` decompresse tres bien —
+ *      et non la liste d'extensions.
+ *   2. L'extension n'est pas un format en clair connu. Le chargeur du site dit
+ *      exactement cela (voir l'en-tete de ce fichier) : `ext !== 'srt'` -> dechiffrer.
+ *
+ * CE QUE LA VERSION PRECEDENTE COUTAIT. Elle enumerait `txt` et `txt1`, en laissant
+ * `txt2` — la troisieme branche, celle que `dechiffrerVtt` traite pourtant depuis le
+ * premier jour — passer pour du texte en clair. Constate le 2026-09-13 sur
+ * `movie/tmdb:1375646` : 1271 repliques de base64 servies telles quelles sous l'etiquette
+ * « francais », sur un film entier. Enumerer ce qui est chiffre demande de connaitre a
+ * l'avance toutes les formes du site ; enumerer ce qui est EN CLAIR ne demande de
+ * connaitre que les formats de sous-titres, qui, eux, ne changent pas.
  */
-const EXTENSIONS_CHIFFREES = new Set(['txt', 'txt1']);
+const EXTENSIONS_EN_CLAIR = new Set(['srt', 'vtt', 'ass', 'ssa', 'sub', 'gz']);
 
 export function estChiffre(url: string): boolean {
-  if (!EXTENSIONS_CHIFFREES.has(extensionDe(url))) return false;
+  let hote: string;
   try {
-    const hote = new URL(url).hostname.toLowerCase();
-    return hote.includes('kisskh') || hote.includes('cdnvideo');
+    hote = new URL(url).hostname.toLowerCase();
   } catch {
     return false;
   }
+  if (!hote.includes('kisskh') && !hote.includes('cdnvideo')) return false;
+  const ext = extensionDe(url);
+  return ext !== '' && !EXTENSIONS_EN_CLAIR.has(ext);
 }
 
 /**

@@ -18,6 +18,7 @@ import { resolveWork, estAsiatique } from '../core/meta';
 import { subtitlesAll } from '../core/registry';
 import { findSubtitles } from '../subs/opensubtitles';
 import { toVtt } from '../subs/convert';
+import { estLisible, ecarterIllisibles, type Verdict } from '../subs/lisibilite';
 import { estChiffre, dechiffrerVtt } from '../sources/direct/kisskh/subdecrypt';
 import { getBaseUrl } from '../core/url';
 import { encodeToken, decodeToken } from '../debrid/token';
@@ -92,8 +93,17 @@ export async function handleSubtitles(req: Request, res: Response): Promise<void
     // Les sources d'abord (KissKH porte de vraies pistes synchronisees avec SON flux),
     // OpenSubtitles ensuite en complement pour les langues manquantes.
     let t = Date.now();
-    const fromSources = await subtitlesAll(query, config);
+    const annoncees = await subtitlesAll(query, config);
     const msSources = Date.now() - t;
+
+    // Une ligne de catalogue n'est pas une preuve : une piste restee chiffree comptait
+    // comme « il y a du francais » et privait du repli OpenSubtitles juste en dessous.
+    t = Date.now();
+    const fromSources = await ecarterIllisibles(annoncees, config.subLangs, verdictPiste);
+    const msVerif = Date.now() - t;
+    if (fromSources.length < annoncees.length) {
+      console.log(`[Subtitles] ${req.params.id} : ${annoncees.length - fromSources.length} piste(s) illisible(s) ecartee(s)`);
+    }
 
     const missing = config.subLangs.filter((l) => !fromSources.some((t2) => t2.lang === l));
     t = Date.now();
@@ -191,7 +201,7 @@ export async function handleSubtitles(req: Request, res: Response): Promise<void
     // ressentie venait d'ici ou du lecteur.
     console.log(
       `[Subtitles] ${identite(config) ? `[${identite(config)}] ` : ''}${req.params.type}/${req.params.id} -> ${subtitles.length} piste(s) ` +
-        `en ${Date.now() - debut}ms (sources=${msSources}ms externe=${msExterne}ms)`,
+        `en ${Date.now() - debut}ms (sources=${msSources}ms verif=${msVerif}ms externe=${msExterne}ms)`,
     );
 
     res.json({ subtitles });
@@ -222,12 +232,29 @@ const MAX_SUB_BYTES = 4 * 1024 * 1024;
  * l'attente du lecteur — elle vaut la duree du telechargement dans les deux cas — mais
  * sur ce qu'on demande a OpenSubtitles.
  */
-const enPreparation = new Map<string, Promise<string | null>>();
+const enPreparation = new Map<string, Promise<Obtenu>>();
+
+/**
+ * Un echec garde sa NATURE : un contenu inutilisable fait retirer la piste du menu, une
+ * panne de reseau non — elle sera peut-etre servie a la prochaine demande.
+ */
+type Obtenu = { vtt: string } | { echec: 'reseau' | 'contenu' };
 
 async function preparerVtt(url: string): Promise<string | null> {
+  const r = await obtenir(url);
+  return 'vtt' in r ? r.vtt : null;
+}
+
+async function verdictPiste(url: string): Promise<Verdict> {
+  const r = await obtenir(url);
+  if ('vtt' in r) return 'lisible';
+  return r.echec === 'contenu' ? 'illisible' : 'inconnu';
+}
+
+async function obtenir(url: string): Promise<Obtenu> {
   const cleVtt = `vtt:${url}`;
   const memorise = get<string>(cleVtt);
-  if (memorise) return memorise;
+  if (memorise) return { vtt: memorise };
 
   const enCours = enPreparation.get(url);
   if (enCours) return enCours;
@@ -244,8 +271,7 @@ async function preparerVtt(url: string): Promise<string | null> {
 }
 
 /** Telechargement, conversion et dechiffrement effectifs. */
-async function telechargerVtt(url: string, cleVtt: string): Promise<string | null> {
-
+async function telechargerVtt(url: string, cleVtt: string): Promise<Obtenu> {
   // En binaire : OpenSubtitles sert des .srt.gz, qu'un decodage texte detruirait
   // avant meme qu'on puisse les decompresser.
   const response = await httpGet<ArrayBuffer>(url, {
@@ -254,13 +280,13 @@ async function telechargerVtt(url: string, cleVtt: string): Promise<string | nul
     maxBytes: MAX_SUB_BYTES,
     retries: 1,
   });
-  if (!response || response.status < 200 || response.status >= 300) return null;
+  if (!response || response.status < 200 || response.status >= 300) return { echec: 'reseau' };
 
   const buf = Buffer.isBuffer(response.data)
     ? (response.data as Buffer)
     : Buffer.from(response.data as ArrayBuffer);
   const vtt = toVtt(buf);
-  if (!vtt) return null;
+  if (!vtt) return { echec: 'contenu' };
 
   // Pistes KissKH chiffrees : le FICHIER est structurellement valide, seules les
   // repliques sont brouillees. On tente le dechiffrement, et on refuse de servir si
@@ -269,15 +295,16 @@ async function telechargerVtt(url: string, cleVtt: string): Promise<string | nul
   let corps = vtt;
   if (estChiffre(url)) {
     const clair = await dechiffrerVtt(vtt, url);
-    if (!clair) return null;
+    if (!clair) return { echec: 'contenu' };
     corps = clair;
   }
+  if (!estLisible(corps)) return { echec: 'contenu' };
 
   // Une piste ne change jamais : douze heures de memorisation, et la selection
   // suivante est instantanee. On borne la taille memorisee — un fichier aberrant n'a
   // pas a occuper le cache partage par tout le reste.
   if (corps.length < 512 * 1024) set(cleVtt, corps, 12 * 60 * 60 * 1000, 'vtt');
-  return corps;
+  return { vtt: corps };
 }
 
 /**

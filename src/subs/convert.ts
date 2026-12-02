@@ -99,6 +99,28 @@ export function assToVtt(ass: string): string {
   return `WEBVTT\n\n${cues.join('\n\n')}\n`;
 }
 
+/**
+ * Defait l'enveloppe JSON de certaines pistes KissKH.
+ *
+ * Le fichier `….fr.txt2` servi par `auto.cdnvideo11.shop` n'est pas un SRT : c'est une
+ * CHAINE JSON contenant un SRT, `\r\n` compris — donc, pour qui la lit telle quelle, un
+ * fichier de 137 Ko tenant sur trois lignes. `detectFormat` y voyait bien du SRT (les
+ * horodatages sont la, en clair), et l'on servait un fichier sans aucun saut de ligne :
+ * le televiseur y trouvait UNE replique de 137 Ko, donc rien a afficher.
+ *
+ * On ne defait que ce qui est sans ambiguite : un document qui commence par un guillemet
+ * et dont `JSON.parse` rend une CHAINE. Aucun sous-titre reel ne commence ainsi.
+ */
+export function deballerEnveloppeJson(text: string): string {
+  if (text[0] !== '"') return text;
+  try {
+    const dedans = JSON.parse(text);
+    return typeof dedans === 'string' ? dedans : text;
+  } catch {
+    return text;
+  }
+}
+
 export type SubFormat = 'vtt' | 'srt' | 'ass' | 'inconnu';
 
 /** Reconnait le format au CONTENU, jamais a l'extension : les sources mentent. */
@@ -116,7 +138,7 @@ export function detectFormat(text: string): SubFormat {
  * docs/kkey.md) : mieux vaut ne rien servir que du charabia dans le lecteur.
  */
 export function toVtt(buf: Buffer): string | null {
-  const text = decodeText(maybeGunzip(buf));
+  const text = deballerEnveloppeJson(decodeText(maybeGunzip(buf)));
   switch (detectFormat(text)) {
     case 'vtt':
       return text;
